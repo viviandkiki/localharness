@@ -287,6 +287,51 @@ class RepositoryCase(unittest.TestCase):
         self.assertEqual(results[0].exit_code, 127)
         self.assertIn("Unable to execute", results[0].output)
 
+    def test_configured_verification_uses_safe_argv_array(self) -> None:
+        self.initialize()
+        (self.root / ".localharness/config.toml").write_text(
+            """[index]
+max_file_bytes = 12345
+[context]
+max_bytes = 4096
+max_files = 3
+max_symbols = 5
+[verify]
+timeout_seconds = 30
+[[verify.commands]]
+name = "focused"
+argv = ["python", "-m", "unittest", "tests.test_session"]
+reason = "project-specific focused tests"
+[[verify.commands]]
+name = "invalid"
+argv = "python -m unittest"
+""",
+            encoding="utf-8",
+        )
+        config = load_config(self.root)
+        self.assertEqual(config.max_file_bytes, 12_345)
+        self.assertEqual(config.verify_timeout_seconds, 30)
+        self.assertEqual(len(config.verify_commands), 1)
+        commands = detect_commands(self.root)
+        self.assertEqual(commands[0].name, "focused")
+        self.assertEqual(
+            commands[0].argv,
+            ("python", "-m", "unittest", "tests.test_session"),
+        )
+        self.assertEqual(commands[0].reason, "project-specific focused tests")
+
+    def test_malformed_toml_falls_back_to_defaults(self) -> None:
+        self.initialize()
+        (self.root / ".localharness/config.toml").write_text("[verify\n", encoding="utf-8")
+        self.assertEqual(load_config(self.root).verify_timeout_seconds, 120)
+
+    def test_verification_detection_tolerates_metadata_read_timeout(self) -> None:
+        self.initialize()
+        with patch.object(Path, "read_text", side_effect=TimeoutError("timed out")):
+            commands = detect_commands(self.root)
+        self.assertTrue(commands)
+        self.assertEqual(commands[0].name, "unittest")
+
     def test_json_cli_output(self) -> None:
         self.initialize()
         index_repository(self.root, load_config(self.root))

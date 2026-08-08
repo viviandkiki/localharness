@@ -21,3 +21,8 @@ commands as the current user. Review an untrusted repository before running
 `lh verify`; use `lh verify --dry-run` first. LocalHarness does not sandbox those
 commands, install dependencies, access credentials intentionally, push, deploy,
 or perform destructive deletion.
+
+Configured verification commands must use TOML `argv` arrays. LocalHarness does
+not parse shell command strings or enable `shell=True`; each argument is passed
+directly to the selected executable. These commands still execute with the
+current user's filesystem and environment permissions.

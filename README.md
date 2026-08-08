@@ -100,6 +100,18 @@ Inspect detection without executing anything:
 lh verify --dry-run
 ```
 
+Project-specific commands can be added to `.localharness/config.toml` as argv
+arrays. They run before auto-detected commands and never pass through a shell:
+
+```toml
+[[verify.commands]]
+name = "focused"
+argv = ["python", "-m", "pytest", "tests/test_session.py"]
+reason = "project-specific focused tests"
+```
+
+At most four unique configured and detected commands are executed.
+
 ## Benchmarking
 
 LocalHarness reports measurements, not marketing estimates. Run:

@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .config import load_config
 from .core import git_output
 from .database import connect
 
@@ -146,11 +147,18 @@ def _has_unittest_suite(root: Path) -> bool:
 
 
 def detect_commands(root: Path) -> list[VerificationCommand]:
-    commands: list[VerificationCommand] = []
+    config = load_config(root)
+    commands = [
+        VerificationCommand(command.name, command.argv, command.reason)
+        for command in config.verify_commands
+    ]
     has_python = (root / "pyproject.toml").exists() or (root / "setup.py").exists()
     if has_python:
         pyproject = root / "pyproject.toml"
-        pyproject_text = pyproject.read_text(errors="ignore") if pyproject.exists() else ""
+        try:
+            pyproject_text = pyproject.read_text(errors="ignore") if pyproject.exists() else ""
+        except OSError:
+            pyproject_text = ""
         targets = _targeted_python_tests(root)
         if importlib.util.find_spec("pytest") is not None and (root / "tests").is_dir():
             argv = (sys.executable, "-m", "pytest", *(targets or ["tests"]))
@@ -196,7 +204,15 @@ def detect_commands(root: Path) -> list[VerificationCommand]:
             commands.append(VerificationCommand("cargo-clippy", ("cargo", "clippy"), "clippy available"))
     if (root / "go.mod").exists() and shutil.which("go"):
         commands.append(VerificationCommand("go-test", ("go", "test", "./..."), "Go module detected"))
-    return commands[:4]
+    unique: list[VerificationCommand] = []
+    seen: set[tuple[str, ...]] = set()
+    for command in commands:
+        if command.argv not in seen:
+            unique.append(command)
+            seen.add(command.argv)
+        if len(unique) >= 4:
+            break
+    return unique
 
 
 def run_verification(root: Path, timeout: int) -> list[VerificationResult]:
