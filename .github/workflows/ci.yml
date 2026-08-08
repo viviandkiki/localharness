@@ -32,3 +32,16 @@ jobs:
           lh index
           lh context "CI context smoke test" --format json --max-bytes 4096
           lh verify --dry-run
+
+  tree-sitter:
+    name: Optional tree-sitter extraction
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install tree-sitter extra
+        run: python -m pip install -e ".[treesitter]"
+      - name: Run unit tests with tree-sitter
+        run: python -m unittest discover -s tests -v

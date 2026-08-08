@@ -30,10 +30,13 @@ can become one GitHub issue.
   unsupported future database versions without downgrading them.
 - Windows-matrix portability coverage for drive-letter traceback resolution,
   subprocess failures, and repeated SQLite WAL lock handoffs.
+- Optional tree-sitter JavaScript/TypeScript extraction with dependency-free
+  fallback and a dedicated CI job.
 
 ## P2 — language and portability
 
-1. Add optional tree-sitter JS/TS extraction behind an extra dependency.
+The currently planned P2 items are complete. New language work should begin as
+a measured proposal with corpus fixtures and context-reduction benchmarks.
 
 Optional local models and embeddings remain post-v0.1 extensions and must not
 become core dependencies.

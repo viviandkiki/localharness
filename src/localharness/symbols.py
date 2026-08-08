@@ -106,6 +106,90 @@ def javascript_symbols(text: str) -> tuple[list[Symbol], list[str]]:
     return found, sorted(imports)
 
 
+TREE_SITTER_KINDS = {
+    "function_declaration": "function",
+    "generator_function_declaration": "function",
+    "method_definition": "function",
+    "method_signature": "function",
+    "abstract_method_signature": "function",
+    "class_declaration": "class",
+    "abstract_class_declaration": "class",
+    "interface_declaration": "interface",
+    "type_alias_declaration": "type",
+    "enum_declaration": "enum",
+}
+
+
+def tree_sitter_javascript_symbols(
+    text: str, language: str, suffix: str
+) -> tuple[list[Symbol], list[str]] | None:
+    try:
+        from tree_sitter import Language, Parser
+
+        if language == "javascript":
+            import tree_sitter_javascript as grammar
+
+            capsule = grammar.language()
+        else:
+            import tree_sitter_typescript as grammar
+
+            capsule = (
+                grammar.language_tsx()
+                if suffix == ".tsx"
+                else grammar.language_typescript()
+            )
+        parser = Parser(Language(capsule))
+        source = text.encode("utf-8")
+        tree = parser.parse(source)
+    except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
+        return None
+
+    found: list[Symbol] = []
+    imports = {item for line in text.splitlines() for item in JS_IMPORT.findall(line)}
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        stack.extend(reversed(node.named_children))
+        if node.type in {"import_statement", "export_statement"}:
+            imported = node.child_by_field_name("source")
+            if imported is not None:
+                value = source[imported.start_byte : imported.end_byte].decode(
+                    "utf-8", errors="replace"
+                )
+                imports.add(value.strip("'\"`"))
+        kind = TREE_SITTER_KINDS.get(node.type)
+        name_node = node.child_by_field_name("name")
+        if node.type == "variable_declarator":
+            value_node = node.child_by_field_name("value")
+            if value_node is not None and value_node.type in {
+                "arrow_function",
+                "function_expression",
+                "generator_function",
+            }:
+                kind = "function"
+        if kind is None or name_node is None:
+            continue
+        name = source[name_node.start_byte : name_node.end_byte].decode(
+            "utf-8", errors="replace"
+        )
+        signature = source[node.start_byte : node.end_byte].decode(
+            "utf-8", errors="replace"
+        ).splitlines()[0][:240]
+        found.append(
+            Symbol(
+                name,
+                kind,
+                node.start_point.row + 1,
+                node.end_point.row + 1,
+                signature,
+            )
+        )
+    unique = {
+        (item.name, item.kind, item.start_line, item.end_line): item for item in found
+    }
+    return sorted(unique.values(), key=lambda item: item.start_line), sorted(imports)
+
+
 GO_FUNCTION = re.compile(
     r"^\s*func\s+(?:\([^)]*\)\s*)?(?P<name>[A-Za-z_]\w*)\s*\("
 )
@@ -202,6 +286,9 @@ def extract(path: Path, language: str) -> tuple[list[Symbol], list[str]]:
     if language == "python":
         return python_symbols(text)
     if language in {"javascript", "typescript"}:
+        parsed = tree_sitter_javascript_symbols(text, language, path.suffix.lower())
+        if parsed is not None:
+            return parsed
         return javascript_symbols(text)
     if language == "go":
         return go_symbols(text)

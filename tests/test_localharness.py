@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import sqlite3
@@ -23,6 +24,10 @@ from localharness.verify import VerificationCommand, detect_commands, run_verifi
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_repo"
+TREE_SITTER_AVAILABLE = all(
+    importlib.util.find_spec(module) is not None
+    for module in ("tree_sitter", "tree_sitter_javascript", "tree_sitter_typescript")
+)
 
 
 class RepositoryCase(unittest.TestCase):
@@ -151,7 +156,25 @@ class RepositoryCase(unittest.TestCase):
                 "retry",
             }
             <= imports
-        )
+    )
+
+    @unittest.skipUnless(TREE_SITTER_AVAILABLE, "tree-sitter extra is not installed")
+    def test_tree_sitter_extracts_multiline_typescript_ranges_and_bare_imports(
+        self,
+    ) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        connection = connect(self.root)
+        refresh = connection.execute(
+            "SELECT start_line, end_line FROM symbols WHERE name='refresh'"
+        ).fetchone()
+        bare_import = connection.execute(
+            "SELECT 1 FROM imports WHERE file_path='src/web/client.ts' AND imported='./setup'"
+        ).fetchone()
+        connection.close()
+        self.assertIsNotNone(refresh)
+        self.assertGreater(refresh[1], refresh[0])
+        self.assertIsNotNone(bare_import)
 
     def test_search_ranks_explainably(self) -> None:
         self.initialize()
@@ -359,6 +382,7 @@ class RepositoryCase(unittest.TestCase):
             exit_code = main(["--repo", str(self.root), "doctor"])
         self.assertEqual(exit_code, 0)
         self.assertIn("sqlite", output.getvalue())
+        self.assertIn("tree-sitter JS/TS (optional)", output.getvalue())
         commands = detect_commands(self.root)
         self.assertTrue(commands)
         self.assertIn(commands[0].name, {"pytest", "unittest"})

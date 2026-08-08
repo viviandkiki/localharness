@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import sqlite3
@@ -204,18 +205,35 @@ def _stats(root: Path) -> int:
 
 
 def _doctor(root: Path) -> int:
+    tree_sitter_modules = (
+        "tree_sitter",
+        "tree_sitter_javascript",
+        "tree_sitter_typescript",
+    )
+    tree_sitter_ready = all(
+        importlib.util.find_spec(module) is not None for module in tree_sitter_modules
+    )
     checks = [
         ("python", sys.version_info >= (3, 11), f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"),
         ("sqlite", sqlite3.sqlite_version_info >= (3, 24), sqlite3.sqlite_version),
         ("git", shutil.which("git") is not None, shutil.which("git") or "not found"),
         ("ripgrep (optional)", shutil.which("rg") is not None, shutil.which("rg") or "Python/path ranking still works"),
+        (
+            "tree-sitter JS/TS (optional)",
+            tree_sitter_ready,
+            (
+                "enabled"
+                if tree_sitter_ready
+                else "install localharness[treesitter] for AST ranges"
+            ),
+        ),
         ("repository", root.exists(), str(root)),
         ("initialized", (root / STATE_DIR).is_dir(), str(root / STATE_DIR)),
     ]
     for name, okay, detail in checks:
         print(f"[{'OK' if okay else 'WARN'}] {name}: {detail}")
-    critical = checks[:3] + [checks[4]]
-    return 1 if any(not item[1] for item in critical) else 0
+    critical = {"python", "sqlite", "git", "repository"}
+    return 1 if any(not okay for name, okay, _ in checks if name in critical) else 0
 
 
 def _benchmark(root: Path, task: str, output_format: str) -> int:

@@ -32,6 +32,10 @@ lh context "Fix expired session 500 error"
 lh verify
 ```
 
+For AST-accurate JavaScript and TypeScript declaration ranges, install the
+optional extra with `python -m pip install -e ".[treesitter]"`. Without it,
+LocalHarness keeps using its dependency-free regex extractor.
+
 `lh init` creates repository-local state under `.localharness/`. Its own
 `.gitignore` keeps the database, cache, configuration, and ledger out of Git.
 
@@ -68,9 +72,9 @@ outside the target repository.
    nested `.gitignore` rules, including negation, anchoring, and `**` patterns.
 2. Size and nanosecond mtime are compared with SQLite metadata.
 3. Only changed candidates are hashed; only new hashes are parsed again.
-4. Python symbols use the standard `ast` module. JavaScript, TypeScript, Go,
-   and Rust use deliberately lightweight extractors with no mandatory parser
-   dependency.
+4. Python symbols use the standard `ast` module. JavaScript and TypeScript use
+   tree-sitter when the optional extra is installed, otherwise the lightweight
+   regex extractor. Go and Rust remain dependency-free lightweight extractors.
 5. Resolvable Python and JS/TS imports become file dependency edges.
 6. Search combines filename, path, symbol, import, dependency, content,
    traceback `file:line`, recent Git, and current-diff signals. Exact traceback
@@ -139,8 +143,9 @@ reused for context compilation instead of searching the repository twice.
 
 ## Current limitations
 
-- Python is the only language with AST-accurate symbol end ranges.
-- JavaScript/TypeScript and Go/Rust extraction is regex-based and intentionally
+- Python has AST-accurate symbol end ranges by default. JavaScript/TypeScript
+  gain accurate declaration ranges with the optional tree-sitter extra.
+- Regex fallback extraction and Go/Rust extraction are intentionally
   incomplete. Go and Rust symbols currently use declaration-line ranges.
 - Global Git excludes and `.git/info/exclude` are not imported. Escaped trailing
   whitespace in `.gitignore` patterns is not fully emulated.
