@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+from localharness.cli import main
+from localharness.config import initialize, load_config
+from localharness.context import compile_context, render_context
+from localharness.core import git_output
+from localharness.database import connect, database_path
+from localharness.indexer import index_repository
+from localharness.search import query_terms, rank
+from localharness.verify import detect_commands
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "sample_repo"
+
+
+class RepositoryCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name) / "repo"
+        shutil.copytree(FIXTURE, self.root)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def initialize(self) -> None:
+        initialize(self.root)
+        connection = connect(self.root, create=True)
+        connection.close()
+
+    def test_init_creates_state_and_schema(self) -> None:
+        output = StringIO()
+        with redirect_stdout(output):
+            exit_code = main(["--repo", str(self.root), "init"])
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(database_path(self.root).exists())
+        self.assertTrue((self.root / ".localharness/config.toml").exists())
+        connection = sqlite3.connect(database_path(self.root))
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        connection.close()
+        self.assertTrue({"files", "symbols", "tasks", "context_ledger", "cache_entries"} <= tables)
+
+    def test_first_and_incremental_index_use_cache(self) -> None:
+        self.initialize()
+        first = index_repository(self.root, load_config(self.root))
+        second = index_repository(self.root, load_config(self.root))
+        self.assertGreater(first.files_indexed, 0)
+        self.assertEqual(first.cache_hits, 0)
+        self.assertEqual(second.files_indexed, 0)
+        self.assertEqual(second.cache_hits, first.files_indexed)
+        self.assertEqual(second.bytes_hashed, 0)
+
+    def test_incremental_index_does_not_open_unchanged_files(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        with patch("localharness.indexer.is_probably_binary") as binary_probe:
+            metrics = index_repository(self.root, load_config(self.root))
+        binary_probe.assert_not_called()
+        self.assertEqual(metrics.files_indexed, 0)
+
+    def test_modified_file_is_reindexed(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        target = self.root / "src/auth/session.py"
+        target.write_text(target.read_text() + "\n\ndef refresh_session():\n    return True\n")
+        metrics = index_repository(self.root, load_config(self.root))
+        self.assertEqual(metrics.files_indexed, 1)
+        connection = connect(self.root)
+        row = connection.execute("SELECT name FROM symbols WHERE name='refresh_session'").fetchone()
+        connection.close()
+        self.assertIsNotNone(row)
+
+    def test_python_and_typescript_symbol_extraction(self) -> None:
+        self.initialize()
+        metrics = index_repository(self.root, load_config(self.root))
+        self.assertGreaterEqual(metrics.symbols_indexed, 5)
+        connection = connect(self.root)
+        names = {row[0] for row in connection.execute("SELECT name FROM symbols")}
+        connection.close()
+        self.assertTrue({"SessionExpired", "validate_session", "fetchSession", "clearSession"} <= names)
+
+    def test_search_ranks_explainably(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        files, symbols = rank(self.root, "expired session error", limit=5)
+        self.assertIn("src/auth/session.py", [item.path for item in files[:2]])
+        self.assertIn("tests/test_session.py", [item.path for item in files[:2]])
+        self.assertTrue(files[0].reasons)
+        self.assertTrue(any(symbol.name == "SessionExpired" for symbol in symbols))
+
+    def test_context_cap_and_ledger_delta(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        connection = connect(self.root)
+        with connection:
+            connection.execute(
+                "INSERT INTO test_results(command, exit_code, duration_ms, output, created_at) VALUES ('test', 1, 1, 'old failure', '2026-01-01')"
+            )
+            connection.execute(
+                "INSERT INTO test_results(command, exit_code, duration_ms, output, created_at) VALUES ('test', 0, 1, 'passed', '2026-01-02')"
+            )
+        connection.close()
+        first = compile_context(
+            self.root,
+            "expired session error",
+            task_id="task-1",
+            max_bytes=20_000,
+            output_format="json",
+        )
+        rendered = render_context(first, "json", 20_000)
+        self.assertLessEqual(len(rendered.encode()), 20_000)
+        self.assertTrue(first["relevant_code_ranges"])
+        self.assertIn("traceback", first)
+        self.assertIsNone(first["failing_tests"])
+        second = compile_context(
+            self.root,
+            "expired session error",
+            task_id="task-1",
+            max_bytes=20_000,
+            output_format="json",
+        )
+        self.assertEqual(second["relevant_code_ranges"], [])
+        self.assertTrue(second["already_seen_context"])
+        unrecorded = compile_context(
+            self.root,
+            "expired session error",
+            task_id="task-1",
+            max_bytes=20_000,
+            output_format="json",
+            record_ledger=False,
+        )
+        self.assertTrue(unrecorded["relevant_code_ranges"])
+
+    def test_ignored_directory_is_not_indexed(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        connection = connect(self.root)
+        ignored = connection.execute(
+            "SELECT 1 FROM files WHERE path LIKE 'node_modules/%' OR path LIKE '%.egg-info/%'"
+        ).fetchone()
+        connection.close()
+        self.assertIsNone(ignored)
+
+    def test_gitignore_nested_negation_anchoring_and_double_star(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        connection = connect(self.root)
+        indexed = {row[0] for row in connection.execute("SELECT path FROM files")}
+        connection.close()
+        self.assertNotIn("debug.log", indexed)
+        self.assertNotIn("root-only.txt", indexed)
+        self.assertNotIn("generated/keep.txt", indexed)
+        self.assertNotIn("docs/v1/draft-plan.md", indexed)
+        self.assertNotIn("src/private.py", indexed)
+        self.assertIn("important.log", indexed)
+        self.assertIn("nested/root-only.txt", indexed)
+        self.assertIn("docs/v1/final.md", indexed)
+        self.assertIn("src/keep.py", indexed)
+
+    def test_dependency_resolution_and_ranking_reason(self) -> None:
+        self.initialize()
+        metrics = index_repository(self.root, load_config(self.root))
+        connection = connect(self.root)
+        dependencies = {
+            (row[0], row[1])
+            for row in connection.execute(
+                "SELECT source_path, target_path FROM dependencies"
+            )
+        }
+        connection.close()
+        self.assertGreaterEqual(metrics.dependencies_indexed, 3)
+        self.assertIn(("src/auth/service.py", "src/auth/session.py"), dependencies)
+        self.assertIn(("src/web/client.ts", "src/web/token.ts"), dependencies)
+        files, _ = rank(self.root, "validate_session", limit=10)
+        test_match = next(item for item in files if item.path == "tests/test_session.py")
+        self.assertTrue(any("imports relevant file" in reason for reason in test_match.reasons))
+
+    def test_changed_binary_file_removes_stale_index_row(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        target = self.root / "src/auth/session.py"
+        target.write_bytes(b"\x00new binary content")
+        metrics = index_repository(self.root, load_config(self.root))
+        connection = connect(self.root)
+        stale = connection.execute(
+            "SELECT 1 FROM files WHERE path='src/auth/session.py'"
+        ).fetchone()
+        connection.close()
+        self.assertIsNone(stale)
+        self.assertEqual(metrics.files_deleted, 1)
+
+    def test_sqlite_persists_across_connections(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        first = connect(self.root)
+        count = first.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        first.close()
+        second = connect(self.root)
+        self.assertEqual(second.execute("SELECT COUNT(*) FROM files").fetchone()[0], count)
+        second.close()
+
+    def test_doctor_and_verify_detection(self) -> None:
+        self.initialize()
+        output = StringIO()
+        with redirect_stdout(output), redirect_stderr(StringIO()):
+            exit_code = main(["--repo", str(self.root), "doctor"])
+        self.assertEqual(exit_code, 0)
+        self.assertIn("sqlite", output.getvalue())
+        commands = detect_commands(self.root)
+        self.assertTrue(commands)
+        self.assertIn(commands[0].name, {"pytest", "unittest"})
+
+    def test_json_cli_output(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        output = StringIO()
+        with redirect_stdout(output):
+            exit_code = main(
+                ["--repo", str(self.root), "search", "session", "--format", "json"]
+            )
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(json.loads(output.getvalue())["files"])
+
+    def test_tiny_text_context_cap_is_respected(self) -> None:
+        rendered = render_context({"task": {"prompt": "x" * 100}, "truncated": True}, "text", 8)
+        self.assertLessEqual(len(rendered.encode()), 8)
+        multibyte = {"task": {"prompt": "セッション期限切れ" * 20}, "truncated": True}
+        for maximum in range(1, 65):
+            text_value = render_context(multibyte, "text", maximum)
+            json_value = render_context(multibyte, "json", maximum)
+            self.assertLessEqual(len(text_value.encode()), maximum)
+            self.assertLessEqual(len(json_value.encode()), maximum)
+            json.loads(json_value)
+
+    def test_ranges_removed_by_byte_cap_are_not_ledgered(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        small = compile_context(
+            self.root,
+            "expired session",
+            task_id="tiny-ledger",
+            max_bytes=500,
+            output_format="text",
+        )
+        self.assertFalse(small.get("relevant_code_ranges"))
+        self.assertLessEqual(len(render_context(small, "text", 500).encode()), 500)
+        connection = connect(self.root)
+        count = connection.execute(
+            "SELECT COUNT(*) FROM context_ledger WHERE task_id='tiny-ledger'"
+        ).fetchone()[0]
+        connection.close()
+        self.assertEqual(count, 0)
+        large = compile_context(
+            self.root,
+            "expired session",
+            task_id="tiny-ledger",
+            max_bytes=20_000,
+            output_format="text",
+        )
+        self.assertTrue(large["relevant_code_ranges"])
+
+    def test_stop_words_and_git_timeout_fallback(self) -> None:
+        self.assertNotIn("and", query_terms("context and git"))
+        timeout = subprocess.TimeoutExpired(["git", "status"], 1)
+        with patch("localharness.core.subprocess.run", side_effect=timeout):
+            self.assertEqual(git_output(self.root, ["status"]), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

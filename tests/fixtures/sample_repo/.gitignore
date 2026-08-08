@@ -1,0 +1,5 @@
+*.log
+!important.log
+/root-only.txt
+generated/
+docs/**/draft*.md
