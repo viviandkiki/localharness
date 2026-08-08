@@ -32,6 +32,10 @@ Python allocation; it is not total process RSS.
 - `cache_hits` and `cache_misses`: file-analysis reuse in the incremental run.
 - `test_time_ms`: latest persisted verification-command duration, or null when
   verification has not run.
+- `ranking_signal_contributions`: summed score contribution by signal among the
+  selected baseline files.
+- `ranking_signal_ablations`: bounded counterfactual top files, baseline overlap,
+  and changed positions after subtracting one signal's contribution.
 
 A negative reduction ratio is possible for a tiny repository because packet
 metadata can exceed source bytes. Do not clamp, hide, or generalize that result.
@@ -43,3 +47,7 @@ the same commit and task when evaluating code changes. Report configured caps,
 whether ripgrep was installed, and whether the filesystem cache was warm.
 Context bytes are a reproducible transport proxy, not a tokenizer-specific
 token count or a claim about model quality.
+
+Ablations reuse one ranking result and do not rerun repository search. They
+measure score sensitivity within the bounded candidate set, not causal model
+quality or recall outside that set.

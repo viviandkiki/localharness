@@ -39,12 +39,14 @@ class FileMatch:
     score: float = 0.0
     reasons: list[str] = field(default_factory=list)
     matched_lines: list[tuple[int, str]] = field(default_factory=list)
+    contributions: dict[str, float] = field(default_factory=dict)
 
-    def add(self, score: float, reason: str) -> None:
+    def add(self, score: float, reason: str, signal: str) -> None:
         if reason in self.reasons:
             return
         self.score += score
         self.reasons.append(reason)
+        self.contributions[signal] = self.contributions.get(signal, 0.0) + score
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -176,12 +178,12 @@ def rank(
             name = Path(path).name.lower()
             match = FileMatch(path)
             if lowered_query and lowered_query in lowered_path:
-                match.add(6.0, f'exact query in path: "{query}"')
+                match.add(6.0, f'exact query in path: "{query}"', "path")
             for term in terms:
                 if term in name:
-                    match.add(3.0, f'filename matches "{term}"')
+                    match.add(3.0, f'filename matches "{term}"', "filename")
                 elif term in lowered_path:
-                    match.add(1.5, f'path matches "{term}"')
+                    match.add(1.5, f'path matches "{term}"', "path")
             if match.score:
                 files[path] = match
 
@@ -208,20 +210,22 @@ def rank(
                     (reason,),
                 )
             )
-            files.setdefault(row["file_path"], FileMatch(row["file_path"])).add(score, reason)
+            files.setdefault(row["file_path"], FileMatch(row["file_path"])).add(
+                score, reason, "symbol"
+            )
 
         for row in connection.execute("SELECT file_path, imported FROM imports"):
             imported = row["imported"].lower()
             term = next((term for term in terms if term in imported), None)
             if term:
                 files.setdefault(row["file_path"], FileMatch(row["file_path"])).add(
-                    1.0, f'import matches "{term}"'
+                    1.0, f'import matches "{term}"', "import"
                 )
 
         for raw_path, line in traceback_references(f"{query}\n{diagnostic_text}"):
             for path in _reference_paths(connection, root, raw_path):
                 reason = f"traceback reference: {path}:{line}"
-                files.setdefault(path, FileMatch(path)).add(30.0, reason)
+                files.setdefault(path, FileMatch(path)).add(30.0, reason, "traceback")
                 symbol = connection.execute(
                     """SELECT file_path, name, kind, start_line, end_line, signature
                        FROM symbols WHERE file_path=? AND start_line<=? AND end_line>=?
@@ -253,10 +257,14 @@ def rank(
             match.matched_lines.extend(lines)
             line_text = " ".join(text.lower() for _, text in lines)
             if lowered_query and lowered_query in line_text:
-                match.add(5.0, "exact query in content")
+                match.add(5.0, "exact query in content", "content")
             matched = [term for term in terms if term in line_text]
             if matched:
-                match.add(min(4.0, float(len(matched))), f"content keywords: {', '.join(matched[:5])}")
+                match.add(
+                    min(4.0, float(len(matched))),
+                    f"content keywords: {', '.join(matched[:5])}",
+                    "content",
+                )
     finally:
         connection.close()
 
@@ -295,15 +303,15 @@ def rank(
         for path, reasons in dependency_reasons.items():
             match = files.setdefault(path, FileMatch(path))
             for reason in reasons:
-                match.add(0.75, reason)
+                match.add(0.75, reason, "dependency")
 
     recent = set(git_output(root, ["log", "-5", "--name-only", "--pretty=format:"]).splitlines())
     changed = set(git_output(root, ["diff", "--name-only", "HEAD"]).splitlines())
     for path, match in files.items():
         if path in recent:
-            match.add(0.5, "modified in recent git history")
+            match.add(0.5, "modified in recent git history", "git_recent")
         if path in changed:
-            match.add(1.5, "present in current diff")
+            match.add(1.5, "present in current diff", "git_diff")
     ranked_files = sorted(files.values(), key=lambda item: (-item.score, item.path))[:limit]
     merged_symbols: dict[tuple[str, str, int, int], SymbolMatch] = {}
     for item in symbol_matches:

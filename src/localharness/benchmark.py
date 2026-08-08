@@ -9,6 +9,36 @@ from .config import Config
 from .context import compile_context, render_context
 from .database import connect
 from .indexer import index_repository
+from .search import FileMatch, rank
+
+
+def _signal_ablations(
+    candidates: list[FileMatch], limit: int
+) -> tuple[dict[str, float], dict[str, dict[str, object]]]:
+    baseline = [item.path for item in candidates[:limit]]
+    contributions: dict[str, float] = {}
+    for item in candidates[:limit]:
+        for signal, score in item.contributions.items():
+            contributions[signal] = contributions.get(signal, 0.0) + score
+    signals = sorted({signal for item in candidates for signal in item.contributions})
+    ablations: dict[str, dict[str, object]] = {}
+    for signal in signals:
+        ranked = sorted(
+            candidates,
+            key=lambda item: (-(item.score - item.contributions.get(signal, 0.0)), item.path),
+        )
+        selected = [item.path for item in ranked[:limit]]
+        ablations[signal] = {
+            "top_files": selected,
+            "baseline_overlap": len(set(baseline) & set(selected)),
+            "changed_positions": sum(
+                left != right for left, right in zip(baseline, selected, strict=False)
+            ),
+        }
+    return (
+        {key: round(value, 6) for key, value in sorted(contributions.items())},
+        ablations,
+    )
 
 
 def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
@@ -18,6 +48,11 @@ def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
     tracemalloc.reset_peak()
     second = index_repository(root, config)
     _, peak_second = tracemalloc.get_traced_memory()
+    ranking = rank(
+        root,
+        task,
+        limit=max(50, config.max_files * 10, config.max_symbols),
+    )
     packet = compile_context(
         root,
         task,
@@ -27,6 +62,7 @@ def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
         max_bytes=config.max_context_bytes,
         output_format="text",
         record_ledger=False,
+        ranked_results=ranking,
     )
     rendered = render_context(packet, "text", config.max_context_bytes)
     _, peak_total = tracemalloc.get_traced_memory()
@@ -46,6 +82,9 @@ def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
     naive_bytes = int(row["bytes"])
     context_bytes = len(rendered.encode("utf-8"))
     reduction = 1 - (context_bytes / naive_bytes) if naive_bytes else 0.0
+    signal_contributions, signal_ablations = _signal_ablations(
+        ranking[0], config.max_files
+    )
     metrics: dict[str, object] = {
         "repository_files": row["files"],
         "repository_bytes": naive_bytes,
@@ -62,6 +101,8 @@ def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
         "cache_hits": second.cache_hits,
         "cache_misses": second.cache_misses,
         "test_time_ms": latest_test["duration_ms"] if latest_test else None,
+        "ranking_signal_contributions": signal_contributions,
+        "ranking_signal_ablations": signal_ablations,
         "task": task,
     }
     connection = connect(root)

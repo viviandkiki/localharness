@@ -22,17 +22,15 @@ can become one GitHub issue.
   runners without repository-wide test discovery.
 - Project-configured verification through bounded TOML argv arrays without
   shell parsing.
-
-## P1 — ranking and verification
-
-1. Record per-signal benchmark ablations without introducing model ranking.
+- Per-signal score contributions and bounded ranking ablations that reuse one
+  repository search result.
 
 ## P2 — language and portability
 
-2. Add optional tree-sitter JS/TS extraction behind an extra dependency.
-3. Add lightweight Go and Rust symbol/import extraction.
-4. Add Windows-specific path, subprocess, and SQLite locking stress tests.
-5. Add schema migration tests before changing `PRAGMA user_version`.
+1. Add optional tree-sitter JS/TS extraction behind an extra dependency.
+2. Add lightweight Go and Rust symbol/import extraction.
+3. Add Windows-specific path, subprocess, and SQLite locking stress tests.
+4. Add schema migration tests before changing `PRAGMA user_version`.
 
 Optional local models and embeddings remain post-v0.1 extensions and must not
 become core dependencies.

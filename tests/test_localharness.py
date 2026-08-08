@@ -11,6 +11,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from localharness.benchmark import benchmark
 from localharness.cli import main
 from localharness.config import initialize, load_config
 from localharness.context import compile_context, render_context
@@ -386,6 +387,20 @@ argv = "python -m unittest"
         timeout = subprocess.TimeoutExpired(["git", "status"], 1)
         with patch("localharness.core.subprocess.run", side_effect=timeout):
             self.assertEqual(git_output(self.root, ["status"]), "")
+
+    def test_benchmark_reports_signal_ablations_without_reranking_context(self) -> None:
+        self.initialize()
+        with patch(
+            "localharness.context.rank",
+            side_effect=AssertionError("context must reuse benchmark ranking"),
+        ):
+            metrics = benchmark(self.root, load_config(self.root), "expired session")
+        contributions = metrics["ranking_signal_contributions"]
+        ablations = metrics["ranking_signal_ablations"]
+        self.assertIn("content", contributions)
+        self.assertIn("content", ablations)
+        self.assertIn("baseline_overlap", ablations["content"])
+        self.assertTrue(ablations["content"]["top_files"])
 
 
 if __name__ == "__main__":

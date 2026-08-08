@@ -81,6 +81,7 @@ def compile_context(
     max_bytes: int = 50_000,
     output_format: str = "text",
     record_ledger: bool = True,
+    ranked_results: tuple[list[FileMatch], list[SymbolMatch]] | None = None,
 ) -> dict[str, object]:
     identifier = task_id or stable_hash(task.strip().lower())[:16]
     connection = connect(root)
@@ -93,12 +94,15 @@ def compile_context(
     finally:
         connection.close()
     diagnostic_text = str(failure["output"]) if failure else ""
-    file_matches, symbol_matches = rank(
-        root,
-        task,
-        limit=max(max_files * 2, max_symbols),
-        diagnostic_text=diagnostic_text,
-    )
+    if ranked_results is None:
+        file_matches, symbol_matches = rank(
+            root,
+            task,
+            limit=max(max_files * 2, max_symbols),
+            diagnostic_text=diagnostic_text,
+        )
+    else:
+        file_matches, symbol_matches = ranked_results
     selected_files = file_matches[:max_files]
     selected_symbols = symbol_matches[:max_symbols]
     connection = connect(root)
