@@ -48,6 +48,21 @@ whether ripgrep was installed, and whether the filesystem cache was warm.
 Context bytes are a reproducible transport proxy, not a tokenizer-specific
 token count or a claim about model quality.
 
+For a labeled task, repeat `--expect-file` and `--expect-symbol` to measure
+whether known-relevant targets survive the configured context limits:
+
+```console
+lh benchmark "fix expired session" --format json \
+  --expect-file src/auth/session.py \
+  --expect-file tests/test_session.py \
+  --expect-symbol validate_session
+```
+
+The `ranking_quality` object reports one-based ranks, recall at the configured
+file/symbol limits, and mean reciprocal rank across expected targets. Missing
+targets have a null rank and contribute zero to both quality metrics. Empty
+expectation lists produce null metrics rather than implying perfect quality.
+
 Ablations reuse one ranking result and do not rerun repository search. They
 measure score sensitivity within the bounded candidate set, not causal model
 quality or recall outside that set.

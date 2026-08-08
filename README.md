@@ -140,6 +140,8 @@ Benchmark JSON also reports score contributions per ranking signal and a local
 ablation for each signal: the top files after subtracting that signal,
 baseline overlap, and changed positions. The same bounded ranking result is
 reused for context compilation instead of searching the repository twice.
+Labeled runs can repeat `--expect-file` and `--expect-symbol` to report ranks,
+recall at the configured context limits, and mean reciprocal rank.
 
 ## Current limitations
 

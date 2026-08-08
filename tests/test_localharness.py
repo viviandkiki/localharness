@@ -547,6 +547,46 @@ argv = "python -m unittest"
         self.assertIn("baseline_overlap", ablations["content"])
         self.assertTrue(ablations["content"]["top_files"])
 
+    def test_benchmark_measures_expected_ranking_quality(self) -> None:
+        self.initialize()
+        metrics = benchmark(
+            self.root,
+            load_config(self.root),
+            "expired session",
+            expected_files=(
+                "src/auth/session.py",
+                "tests/test_session.py",
+                "missing.py",
+            ),
+            expected_symbols=("SessionExpired", "validate_session", "missing"),
+        )
+        quality = metrics["ranking_quality"]
+        self.assertEqual(quality["files"]["recall_at_limit"], 0.666667)
+        self.assertEqual(quality["symbols"]["recall_at_limit"], 0.666667)
+        self.assertIsNotNone(quality["files"]["ranks"]["src/auth/session.py"])
+        self.assertIsNone(quality["files"]["ranks"]["missing.py"])
+
+        output = StringIO()
+        with redirect_stdout(output):
+            exit_code = main(
+                [
+                    "--repo",
+                    str(self.root),
+                    "benchmark",
+                    "expired session",
+                    "--format",
+                    "json",
+                    "--expect-file",
+                    "src/auth/session.py",
+                    "--expect-symbol",
+                    "SessionExpired",
+                ]
+            )
+        self.assertEqual(exit_code, 0)
+        cli_quality = json.loads(output.getvalue())["ranking_quality"]
+        self.assertEqual(cli_quality["files"]["recall_at_limit"], 1.0)
+        self.assertEqual(cli_quality["symbols"]["recall_at_limit"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

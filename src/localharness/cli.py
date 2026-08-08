@@ -56,6 +56,15 @@ def _parser() -> argparse.ArgumentParser:
     bench = subparsers.add_parser("benchmark", help="measure index and context reduction")
     bench.add_argument("task", nargs="?", default="repository architecture")
     bench.add_argument("--format", choices=("text", "json"), default="text")
+    bench.add_argument(
+        "--expect-file", action="append", default=[], help="expected relevant file (repeatable)"
+    )
+    bench.add_argument(
+        "--expect-symbol",
+        action="append",
+        default=[],
+        help="expected relevant symbol (repeatable)",
+    )
     return parser
 
 
@@ -236,9 +245,21 @@ def _doctor(root: Path) -> int:
     return 1 if any(not okay for name, okay, _ in checks if name in critical) else 0
 
 
-def _benchmark(root: Path, task: str, output_format: str) -> int:
+def _benchmark(
+    root: Path,
+    task: str,
+    output_format: str,
+    expected_files: tuple[str, ...],
+    expected_symbols: tuple[str, ...],
+) -> int:
     _require_initialized(root)
-    metrics = benchmark(root, load_config(root), task)
+    metrics = benchmark(
+        root,
+        load_config(root),
+        task,
+        expected_files=expected_files,
+        expected_symbols=expected_symbols,
+    )
     if output_format == "json":
         print(json_dumps(metrics))
     else:
@@ -269,7 +290,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor":
             return _doctor(root)
         if args.command == "benchmark":
-            return _benchmark(root, args.task, args.format)
+            return _benchmark(
+                root,
+                args.task,
+                args.format,
+                tuple(args.expect_file),
+                tuple(args.expect_symbol),
+            )
     except (FileNotFoundError, OSError, sqlite3.Error) as error:
         print(f"lh: {error}", file=sys.stderr)
         return 2

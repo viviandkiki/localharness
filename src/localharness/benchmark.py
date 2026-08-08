@@ -9,7 +9,7 @@ from .config import Config
 from .context import compile_context, render_context
 from .database import connect
 from .indexer import index_repository
-from .search import FileMatch, rank
+from .search import FileMatch, SymbolMatch, rank
 
 
 def _signal_ablations(
@@ -41,7 +41,61 @@ def _signal_ablations(
     )
 
 
-def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
+def _expected_ranking_quality(
+    file_matches: list[FileMatch],
+    symbol_matches: list[SymbolMatch],
+    expected_files: tuple[str, ...],
+    expected_symbols: tuple[str, ...],
+    file_limit: int,
+    symbol_limit: int,
+) -> dict[str, object]:
+    def summarize(
+        actual: list[str], expected: tuple[str, ...], selected_limit: int
+    ) -> dict[str, object]:
+        unique_expected = list(dict.fromkeys(expected))
+        positions: dict[str, int] = {}
+        for position, value in enumerate(actual, start=1):
+            positions.setdefault(value, position)
+        ranks = {value: positions.get(value) for value in unique_expected}
+        if not unique_expected:
+            return {
+                "expected": [],
+                "ranks": {},
+                "recall_at_limit": None,
+                "mean_reciprocal_rank": None,
+            }
+        recall = sum(
+            rank is not None and rank <= selected_limit for rank in ranks.values()
+        ) / len(unique_expected)
+        reciprocal_rank = sum(
+            1 / rank if rank is not None else 0.0 for rank in ranks.values()
+        ) / len(unique_expected)
+        return {
+            "expected": unique_expected,
+            "ranks": ranks,
+            "recall_at_limit": round(recall, 6),
+            "mean_reciprocal_rank": round(reciprocal_rank, 6),
+        }
+
+    return {
+        "file_limit": file_limit,
+        "symbol_limit": symbol_limit,
+        "files": summarize(
+            [item.path for item in file_matches], expected_files, file_limit
+        ),
+        "symbols": summarize(
+            [item.name for item in symbol_matches], expected_symbols, symbol_limit
+        ),
+    }
+
+
+def benchmark(
+    root: Path,
+    config: Config,
+    task: str,
+    expected_files: tuple[str, ...] = (),
+    expected_symbols: tuple[str, ...] = (),
+) -> dict[str, object]:
     tracemalloc.start()
     first = index_repository(root, config)
     _, peak_first = tracemalloc.get_traced_memory()
@@ -85,6 +139,14 @@ def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
     signal_contributions, signal_ablations = _signal_ablations(
         ranking[0], config.max_files
     )
+    ranking_quality = _expected_ranking_quality(
+        ranking[0],
+        ranking[1],
+        expected_files,
+        expected_symbols,
+        config.max_files,
+        config.max_symbols,
+    )
     metrics: dict[str, object] = {
         "repository_files": row["files"],
         "repository_bytes": naive_bytes,
@@ -103,6 +165,7 @@ def benchmark(root: Path, config: Config, task: str) -> dict[str, object]:
         "test_time_ms": latest_test["duration_ms"] if latest_test else None,
         "ranking_signal_contributions": signal_contributions,
         "ranking_signal_ablations": signal_ablations,
+        "ranking_quality": ranking_quality,
         "task": task,
     }
     connection = connect(root)
