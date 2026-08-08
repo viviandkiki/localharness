@@ -5,6 +5,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -388,6 +389,18 @@ class RepositoryCase(unittest.TestCase):
         commands = detect_commands(self.root)
         self.assertTrue(commands)
         self.assertIn(commands[0].name, {"pytest", "unittest"})
+
+    def test_manifestless_unittest_suite_is_detected(self) -> None:
+        self.initialize()
+        (self.root / "pyproject.toml").unlink()
+        with patch("localharness.verify.importlib.util.find_spec", return_value=None):
+            commands = detect_commands(self.root)
+        self.assertTrue(commands)
+        self.assertEqual(commands[0].name, "unittest")
+        self.assertEqual(
+            commands[0].argv,
+            (sys.executable, "-m", "unittest", "discover", "-s", "tests"),
+        )
 
     def test_changed_typescript_source_selects_targeted_test(self) -> None:
         self.initialize()

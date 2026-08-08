@@ -19,6 +19,8 @@ format follows Keep a Changelog, and releases use semantic versioning.
   thresholds.
 - Cross-platform Python 3.11–3.14 CI, optional parser CI, and built-wheel smoke
   testing.
+- Test-runner detection for manifestless repositories containing standard
+  `tests/test*.py` Python suites.
 
 ### Security
 

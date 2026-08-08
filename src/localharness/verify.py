@@ -146,13 +146,24 @@ def _has_unittest_suite(root: Path) -> bool:
     return False
 
 
+def _has_python_test_files(root: Path) -> bool:
+    test_root = root / "tests"
+    if not test_root.is_dir():
+        return False
+    return next(test_root.rglob("test*.py"), None) is not None
+
+
 def detect_commands(root: Path) -> list[VerificationCommand]:
     config = load_config(root)
     commands = [
         VerificationCommand(command.name, command.argv, command.reason)
         for command in config.verify_commands
     ]
-    has_python = (root / "pyproject.toml").exists() or (root / "setup.py").exists()
+    has_python = (
+        (root / "pyproject.toml").exists()
+        or (root / "setup.py").exists()
+        or _has_python_test_files(root)
+    )
     if has_python:
         pyproject = root / "pyproject.toml"
         try:
