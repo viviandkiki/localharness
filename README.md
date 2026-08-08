@@ -168,6 +168,8 @@ recall at the configured context limits, and mean reciprocal rank.
 - [Architecture](docs/architecture.md)
 - [Philosophy](docs/philosophy.md)
 - [Benchmarking](docs/benchmarking.md)
+- [Releasing](docs/releasing.md)
+- [Changelog](CHANGELOG.md)
 - [Issue-ready roadmap](docs/roadmap.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)

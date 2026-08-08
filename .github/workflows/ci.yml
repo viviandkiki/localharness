@@ -52,3 +52,40 @@ jobs:
             --min-file-recall 1.0 \
             --min-symbol-recall 1.0 \
             --format json
+
+  package:
+    name: Built wheel smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Build wheel
+        run: python -m pip wheel . --no-deps --wheel-dir wheelhouse
+      - name: Inspect wheel contents
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+
+          wheel = next(Path("wheelhouse").glob("localharness-*.whl"))
+          names = zipfile.ZipFile(wheel).namelist()
+          assert any(name.endswith("licenses/LICENSE") for name in names)
+          forbidden = (".localharness", "tests/fixtures", "benchmarks/cases.json", "__pycache__")
+          assert not any(part in name for name in names for part in forbidden)
+          PY
+      - name: Install wheel in an isolated environment
+        run: |
+          python -m venv wheel-smoke
+          wheel-smoke/bin/python -m pip install \
+            --no-index --find-links wheelhouse localharness
+      - name: Smoke-test installed entry points
+        run: |
+          wheel-smoke/bin/lh --version
+          wheel-smoke/bin/localharness --version
+          wheel-smoke/bin/python -c \
+            "from importlib.metadata import version; import localharness; assert localharness.__version__ == version('localharness')"
+          mkdir -p "$RUNNER_TEMP/localharness-smoke"
+          wheel-smoke/bin/lh --repo "$RUNNER_TEMP/localharness-smoke" init
+          wheel-smoke/bin/lh --repo "$RUNNER_TEMP/localharness-smoke" doctor
