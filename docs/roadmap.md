@@ -28,11 +28,12 @@ can become one GitHub issue.
   dependencies.
 - Transactional schema migration tests that preserve existing data and reject
   unsupported future database versions without downgrading them.
+- Windows-matrix portability coverage for drive-letter traceback resolution,
+  subprocess failures, and repeated SQLite WAL lock handoffs.
 
 ## P2 — language and portability
 
 1. Add optional tree-sitter JS/TS extraction behind an extra dependency.
-2. Add Windows-specific path, subprocess, and SQLite locking stress tests.
 
 Optional local models and embeddings remain post-v0.1 extensions and must not
 become core dependencies.

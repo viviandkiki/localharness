@@ -15,7 +15,7 @@ from localharness.benchmark import benchmark
 from localharness.cli import main
 from localharness.config import initialize, load_config
 from localharness.context import compile_context, render_context
-from localharness.core import git_output
+from localharness.core import git_output, run_readonly
 from localharness.database import SCHEMA_VERSION, SchemaVersionError, connect, database_path
 from localharness.indexer import index_repository
 from localharness.search import query_terms, rank, traceback_references
@@ -176,6 +176,10 @@ class RepositoryCase(unittest.TestCase):
         self.assertTrue(any("contains traceback line" in reason for reason in validate.reasons))
         windows = r"C:\work\repo\src\auth\session.py:9:4"
         self.assertIn((r"C:\work\repo\src\auth\session.py", 9), traceback_references(windows))
+        windows_files, _ = rank(
+            self.root, "fix Windows failure", diagnostic_text=windows, limit=5
+        )
+        self.assertEqual(windows_files[0].path, "src/auth/session.py")
 
     def test_context_uses_latest_failing_traceback_for_ranking(self) -> None:
         self.initialize()
@@ -314,6 +318,40 @@ class RepositoryCase(unittest.TestCase):
         self.assertEqual(second.execute("SELECT COUNT(*) FROM files").fetchone()[0], count)
         second.close()
 
+    def test_sqlite_wal_lock_handoff_stress(self) -> None:
+        self.initialize()
+        first = connect(self.root)
+        second = connect(self.root)
+        try:
+            self.assertEqual(first.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            first.execute("BEGIN IMMEDIATE")
+            first.execute(
+                "INSERT INTO tasks(id, prompt, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                ("locked", "pending", "2026-01-01", "2026-01-01"),
+            )
+            self.assertIsNone(
+                second.execute("SELECT 1 FROM tasks WHERE id='locked'").fetchone()
+            )
+            first.commit()
+            self.assertIsNotNone(
+                second.execute("SELECT 1 FROM tasks WHERE id='locked'").fetchone()
+            )
+
+            for index in range(20):
+                writer, reader = (first, second) if index % 2 == 0 else (second, first)
+                writer.execute(
+                    "INSERT INTO tasks(id, prompt, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    (f"handoff-{index}", "stress", "2026-01-01", "2026-01-01"),
+                )
+                writer.commit()
+                count = reader.execute(
+                    "SELECT COUNT(*) FROM tasks WHERE id LIKE 'handoff-%'"
+                ).fetchone()[0]
+                self.assertEqual(count, index + 1)
+        finally:
+            first.close()
+            second.close()
+
     def test_doctor_and_verify_detection(self) -> None:
         self.initialize()
         output = StringIO()
@@ -450,6 +488,26 @@ argv = "python -m unittest"
         timeout = subprocess.TimeoutExpired(["git", "status"], 1)
         with patch("localharness.core.subprocess.run", side_effect=timeout):
             self.assertEqual(git_output(self.root, ["status"]), "")
+
+    def test_readonly_subprocess_normalizes_portable_failures(self) -> None:
+        timeout = subprocess.TimeoutExpired(
+            ["tool.exe", "scan"], 2, output=b"partial\xff", stderr=b"timed out"
+        )
+        with patch("localharness.core.subprocess.run", side_effect=timeout) as mocked:
+            result = run_readonly(["tool.exe", "scan"], self.root, timeout=2)
+        self.assertEqual(result.returncode, 124)
+        self.assertEqual(result.stdout, "partial�")
+        self.assertEqual(result.stderr, "timed out")
+        self.assertEqual(mocked.call_args.kwargs["cwd"], self.root)
+        self.assertNotIn("shell", mocked.call_args.kwargs)
+
+        with patch(
+            "localharness.core.subprocess.run",
+            side_effect=OSError("The system cannot find the file specified"),
+        ):
+            missing = run_readonly(["missing.exe"], self.root)
+        self.assertEqual(missing.returncode, 127)
+        self.assertIn("cannot find", missing.stderr)
 
     def test_benchmark_reports_signal_ablations_without_reranking_context(self) -> None:
         self.initialize()
