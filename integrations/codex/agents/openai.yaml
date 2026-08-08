@@ -1,0 +1,4 @@
+interface:
+  display_name: "LocalHarness"
+  short_description: "Compile minimal local context before coding-agent work"
+  default_prompt: "Use LocalHarness to index this repository, compile task context, and verify changes locally."
