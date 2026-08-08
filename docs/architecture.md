@@ -45,7 +45,9 @@ is promoted with the file.
 
 The SQLite schema contains `files`, `symbols`, `imports`, `dependencies`,
 `tests`, `test_results`, `hashes`, `tasks`, `context_ledger`, `cache_entries`,
-and measurement `runs`.
+and measurement `runs`. Numbered migrations run in immediate transactions;
+databases newer than the supported `PRAGMA user_version` are rejected without
+modification.
 
 A file analysis cache key derives from:
 

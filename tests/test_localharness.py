@@ -16,7 +16,7 @@ from localharness.cli import main
 from localharness.config import initialize, load_config
 from localharness.context import compile_context, render_context
 from localharness.core import git_output
-from localharness.database import connect, database_path
+from localharness.database import SCHEMA_VERSION, SchemaVersionError, connect, database_path
 from localharness.indexer import index_repository
 from localharness.search import query_terms, rank, traceback_references
 from localharness.verify import VerificationCommand, detect_commands, run_verification
@@ -48,8 +48,42 @@ class RepositoryCase(unittest.TestCase):
         self.assertTrue((self.root / ".localharness/config.toml").exists())
         connection = sqlite3.connect(database_path(self.root))
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
         connection.close()
         self.assertTrue({"files", "symbols", "tasks", "context_ledger", "cache_entries"} <= tables)
+        self.assertEqual(version, SCHEMA_VERSION)
+
+    def test_schema_migration_preserves_existing_data(self) -> None:
+        self.initialize()
+        raw = sqlite3.connect(database_path(self.root))
+        raw.execute(
+            "INSERT INTO tasks(id, prompt, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("keep-me", "preserved", "2026-01-01", "2026-01-01"),
+        )
+        raw.execute("PRAGMA user_version=0")
+        raw.commit()
+        raw.close()
+
+        migrated = connect(self.root)
+        version = migrated.execute("PRAGMA user_version").fetchone()[0]
+        task = migrated.execute("SELECT prompt FROM tasks WHERE id='keep-me'").fetchone()
+        migrated.close()
+        self.assertEqual(version, SCHEMA_VERSION)
+        self.assertEqual(task[0], "preserved")
+
+    def test_newer_schema_is_rejected_without_downgrade(self) -> None:
+        self.initialize()
+        future = SCHEMA_VERSION + 1
+        raw = sqlite3.connect(database_path(self.root))
+        raw.execute(f"PRAGMA user_version={future}")
+        raw.close()
+
+        with self.assertRaisesRegex(SchemaVersionError, "newer than supported"):
+            connect(self.root, create=True)
+        unchanged = sqlite3.connect(database_path(self.root))
+        version = unchanged.execute("PRAGMA user_version").fetchone()[0]
+        unchanged.close()
+        self.assertEqual(version, future)
 
     def test_first_and_incremental_index_use_cache(self) -> None:
         self.initialize()

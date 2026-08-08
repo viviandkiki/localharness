@@ -10,8 +10,6 @@ from .core import STATE_DIR
 SCHEMA_VERSION = 1
 
 SCHEMA = """
-PRAGMA journal_mode=WAL;
-PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS files (
     path TEXT PRIMARY KEY,
     language TEXT NOT NULL,
@@ -95,12 +93,47 @@ CREATE TABLE IF NOT EXISTS runs (
     metrics_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-PRAGMA user_version=1;
 """
+
+MIGRATIONS = {1: SCHEMA}
+
+
+class SchemaVersionError(RuntimeError):
+    pass
 
 
 def database_path(root: Path) -> Path:
     return root / STATE_DIR / "index.sqlite"
+
+
+def schema_version(connection: sqlite3.Connection) -> int:
+    return int(connection.execute("PRAGMA user_version").fetchone()[0])
+
+
+def migrate(connection: sqlite3.Connection) -> None:
+    current = schema_version(connection)
+    if current > SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"database schema version {current} is newer than supported version "
+            f"{SCHEMA_VERSION}; upgrade LocalHarness"
+        )
+    if current == SCHEMA_VERSION:
+        return
+    connection.execute("PRAGMA journal_mode=WAL")
+    while current < SCHEMA_VERSION:
+        target = current + 1
+        script = MIGRATIONS.get(target)
+        if script is None:
+            raise SchemaVersionError(f"no migration available for schema version {target}")
+        try:
+            connection.executescript(
+                f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version={target};\nCOMMIT;"
+            )
+        except sqlite3.Error:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        current = target
 
 
 def connect(root: Path, create: bool = False) -> sqlite3.Connection:
@@ -108,11 +141,14 @@ def connect(root: Path, create: bool = False) -> sqlite3.Connection:
     if not create and not path.exists():
         raise FileNotFoundError("LocalHarness is not initialized; run `lh init` first")
     connection = sqlite3.connect(path)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys=ON")
-    if create:
-        connection.executescript(SCHEMA)
-    return connection
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        migrate(connection)
+        return connection
+    except Exception:
+        connection.close()
+        raise
 
 
 @contextmanager
