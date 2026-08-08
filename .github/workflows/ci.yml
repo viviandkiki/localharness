@@ -45,3 +45,10 @@ jobs:
         run: python -m pip install -e ".[treesitter]"
       - name: Run unit tests with tree-sitter
         run: python -m unittest discover -s tests -v
+      - name: Enforce ranking regression suite
+        run: |
+          lh init
+          lh benchmark-suite benchmarks/cases.json \
+            --min-file-recall 1.0 \
+            --min-symbol-recall 1.0 \
+            --format json

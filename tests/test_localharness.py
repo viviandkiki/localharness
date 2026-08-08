@@ -12,7 +12,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from localharness.benchmark import benchmark
+from localharness.benchmark import benchmark, benchmark_suite, load_benchmark_cases
 from localharness.cli import main
 from localharness.config import initialize, load_config
 from localharness.context import compile_context, render_context
@@ -586,6 +586,57 @@ argv = "python -m unittest"
         cli_quality = json.loads(output.getvalue())["ranking_quality"]
         self.assertEqual(cli_quality["files"]["recall_at_limit"], 1.0)
         self.assertEqual(cli_quality["symbols"]["recall_at_limit"], 1.0)
+
+    def test_benchmark_suite_indexes_once_and_aggregates_quality(self) -> None:
+        self.initialize()
+        cases_path = self.root / "benchmark-cases.json"
+        with patch("localharness.benchmark.index_repository", wraps=index_repository) as indexed:
+            metrics = benchmark_suite(self.root, load_config(self.root), cases_path)
+        indexed.assert_called_once()
+        self.assertEqual(metrics["case_count"], 2)
+        self.assertEqual(metrics["cases_file"], "benchmark-cases.json")
+        self.assertEqual(metrics["file_quality"]["expected"], 4)
+        self.assertEqual(metrics["file_quality"]["recall_at_limit"], 1.0)
+        self.assertEqual(metrics["symbol_quality"]["recall_at_limit"], 1.0)
+
+        output = StringIO()
+        with redirect_stdout(output):
+            exit_code = main(
+                [
+                    "--repo",
+                    str(self.root),
+                    "benchmark-suite",
+                    "benchmark-cases.json",
+                    "--format",
+                    "json",
+                    "--min-file-recall",
+                    "1.0",
+                    "--min-symbol-recall",
+                    "1.0",
+                ]
+            )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(json.loads(output.getvalue())["case_count"], 2)
+
+        invalid = self.root / "invalid-benchmark-cases.json"
+        invalid.write_text('{"version": 2, "cases": []}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "version 1"):
+            load_benchmark_cases(invalid)
+
+        error = StringIO()
+        with redirect_stderr(error):
+            invalid_threshold = main(
+                [
+                    "--repo",
+                    str(self.root),
+                    "benchmark-suite",
+                    "benchmark-cases.json",
+                    "--min-file-recall",
+                    "1.1",
+                ]
+            )
+        self.assertEqual(invalid_threshold, 2)
+        self.assertIn("between 0 and 1", error.getvalue())
 
 
 if __name__ == "__main__":

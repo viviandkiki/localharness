@@ -52,6 +52,7 @@ LocalHarness keeps using its dependency-free regex extractor.
 | `lh stats` | Report persisted index, symbol, task, ledger, and cache counts. |
 | `lh doctor` | Check Python, SQLite, Git, optional ripgrep, and local state. |
 | `lh benchmark` | Measure indexing, memory, cache behavior, and context reduction. |
+| `lh benchmark-suite cases.json` | Evaluate labeled ranking cases after one index. |
 
 Machine-readable output is available on indexing, search, context, verify, and
 benchmark commands:

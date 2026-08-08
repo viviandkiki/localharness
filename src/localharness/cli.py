@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .benchmark import benchmark
+from .benchmark import benchmark, benchmark_suite
 from .config import initialize, load_config
 from .context import compile_context, render_context
 from .core import STATE_DIR, find_root, git_output, json_dumps
@@ -65,6 +65,13 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         help="expected relevant symbol (repeatable)",
     )
+    suite = subparsers.add_parser(
+        "benchmark-suite", help="measure ranking quality for a labeled JSON suite"
+    )
+    suite.add_argument("cases", type=Path)
+    suite.add_argument("--format", choices=("text", "json"), default="text")
+    suite.add_argument("--min-file-recall", type=float)
+    suite.add_argument("--min-symbol-recall", type=float)
     return parser
 
 
@@ -268,6 +275,45 @@ def _benchmark(
     return 0
 
 
+def _benchmark_suite(
+    root: Path,
+    cases: Path,
+    output_format: str,
+    min_file_recall: float | None,
+    min_symbol_recall: float | None,
+) -> int:
+    _require_initialized(root)
+    for name, value in (
+        ("--min-file-recall", min_file_recall),
+        ("--min-symbol-recall", min_symbol_recall),
+    ):
+        if value is not None and not 0 <= value <= 1:
+            raise ValueError(f"{name} must be between 0 and 1")
+    cases_path = cases if cases.is_absolute() else root / cases
+    metrics = benchmark_suite(root, load_config(root), cases_path)
+    if output_format == "json":
+        print(json_dumps(metrics))
+    else:
+        for key, value in metrics.items():
+            print(f"{key}: {value}")
+    for name, minimum, quality in (
+        ("file", min_file_recall, metrics["file_quality"]),
+        ("symbol", min_symbol_recall, metrics["symbol_quality"]),
+    ):
+        if minimum is None:
+            continue
+        actual = quality["recall_at_limit"]
+        if actual is None:
+            raise ValueError(f"suite has no expected {name} targets")
+        if actual < minimum:
+            print(
+                f"lh: {name} recall {actual} is below required {minimum}",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -297,7 +343,15 @@ def main(argv: list[str] | None = None) -> int:
                 tuple(args.expect_file),
                 tuple(args.expect_symbol),
             )
-    except (FileNotFoundError, OSError, sqlite3.Error) as error:
+        if args.command == "benchmark-suite":
+            return _benchmark_suite(
+                root,
+                args.cases,
+                args.format,
+                args.min_file_recall,
+                args.min_symbol_recall,
+            )
+    except (FileNotFoundError, OSError, ValueError, sqlite3.Error) as error:
         print(f"lh: {error}", file=sys.stderr)
         return 2
     parser.error(f"unknown command: {args.command}")

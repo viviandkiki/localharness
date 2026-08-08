@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "incremental index cache",
+      "task": "incremental index cache unchanged files",
+      "expected_files": ["src/localharness/indexer.py"],
+      "expected_symbols": ["index_repository", "iter_files"]
+    },
+    {
+      "name": "bounded delta context",
+      "task": "compile bounded delta context ledger",
+      "expected_files": ["src/localharness/context.py"],
+      "expected_symbols": ["compile_context"]
+    },
+    {
+      "name": "configured verification",
+      "task": "detect configured verification commands tests",
+      "expected_files": ["src/localharness/verify.py", "src/localharness/config.py"],
+      "expected_symbols": ["detect_commands", "run_verification"]
+    },
+    {
+      "name": "multi-language symbols",
+      "task": "extract TypeScript Go Rust symbols imports",
+      "expected_files": ["src/localharness/symbols.py"],
+      "expected_symbols": ["extract", "go_symbols", "rust_symbols"]
+    }
+  ]
+}

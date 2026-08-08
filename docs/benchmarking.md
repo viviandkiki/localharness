@@ -63,6 +63,38 @@ file/symbol limits, and mean reciprocal rank across expected targets. Missing
 targets have a null rank and contribute zero to both quality metrics. Empty
 expectation lists produce null metrics rather than implying perfect quality.
 
+For regression suites, store up to 100 labeled cases in a JSON file and run one
+index followed by bounded ranking for each case:
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "expired session",
+      "task": "fix expired session error",
+      "expected_files": ["src/auth/session.py", "tests/test_session.py"],
+      "expected_symbols": ["SessionExpired", "validate_session"]
+    }
+  ]
+}
+```
+
+```console
+lh benchmark-suite benchmarks/cases.json \
+  --min-file-recall 1.0 \
+  --min-symbol-recall 1.0 \
+  --format json
+```
+
+Suite files are capped at 1 MB. The output includes per-case ranks and
+micro-averaged file/symbol recall and reciprocal rank across all labeled
+targets. This makes ranking changes reviewable without repeatedly indexing the
+repository.
+
+Optional recall thresholds make the command exit with status 1 when a ranking
+change drops known-relevant targets outside the configured context limits.
+
 Ablations reuse one ranking result and do not rerun repository search. They
 measure score sensitivity within the bounded candidate set, not causal model
 quality or recall outside that set.

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "expired session",
+      "task": "fix expired session error",
+      "expected_files": ["src\\auth\\session.py", "tests/test_session.py"],
+      "expected_symbols": ["SessionExpired", "validate_session"]
+    },
+    {
+      "name": "web token",
+      "task": "validate web token",
+      "expected_files": ["src/web/token.ts", "src/web/client.ts"],
+      "expected_symbols": ["validateToken"]
+    }
+  ]
+}
