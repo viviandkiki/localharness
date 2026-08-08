@@ -16,20 +16,21 @@ can become one GitHub issue.
   small cap tests.
 - Safe Git timeout fallback and lexical stop-word filtering discovered through
   LocalHarness dogfooding.
+- Exact traceback `file:line` ranking from user input and persisted failures.
+- GitHub Actions coverage for Python 3.11–3.14 on Linux, Windows, and macOS.
 
 ## P1 — ranking and verification
 
-1. Parse traceback/file-line references as a first-class exact ranking signal.
-2. Map changed JS/TS sources to targeted test commands for common runners.
-3. Add explicit user-configured verification commands with safe argv parsing.
-4. Record per-signal benchmark ablations without introducing model ranking.
+1. Map changed JS/TS sources to targeted test commands for common runners.
+2. Add explicit user-configured verification commands with safe argv parsing.
+3. Record per-signal benchmark ablations without introducing model ranking.
 
 ## P2 — language and portability
 
-5. Add optional tree-sitter JS/TS extraction behind an extra dependency.
-6. Add lightweight Go and Rust symbol/import extraction.
-7. Add Windows CI for path, subprocess, SQLite locking, and command detection.
-8. Add schema migration tests before changing `PRAGMA user_version`.
+4. Add optional tree-sitter JS/TS extraction behind an extra dependency.
+5. Add lightweight Go and Rust symbol/import extraction.
+6. Add Windows-specific path, subprocess, and SQLite locking stress tests.
+7. Add schema migration tests before changing `PRAGMA user_version`.
 
 Optional local models and embeddings remain post-v0.1 extensions and must not
 become core dependencies.

@@ -71,8 +71,9 @@ outside the target repository.
 4. Python symbols use the standard `ast` module. JavaScript and TypeScript use
    a deliberately lightweight extractor with no mandatory parser dependency.
 5. Resolvable Python and JS/TS imports become file dependency edges.
-6. Search combines filename, path, symbol, import, dependency, content, recent
-   Git, and current-diff signals. Every score includes bounded reasons.
+6. Search combines filename, path, symbol, import, dependency, content,
+   traceback `file:line`, recent Git, and current-diff signals. Exact traceback
+   references receive the strongest score and every score includes reasons.
 7. Context compilation opens only top-ranked files and emits bounded code
    ranges, failure data, relevant history, and diff.
 8. After final format-aware byte fitting, the context ledger records only ranges
@@ -128,6 +129,8 @@ caps, Git state, warm filesystem cache, and hardware. See
 - Targeted verification is conservative outside Python.
 - Context ranking is lexical and deterministic; no semantic embeddings are used.
 - Very small context byte caps may reduce the packet to task metadata only.
+- CI covers Python 3.11–3.14 on Linux, Windows, and macOS, but large-repository
+  performance regression thresholds are not yet enforced.
 
 ## Project docs
 

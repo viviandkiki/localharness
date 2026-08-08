@@ -17,7 +17,7 @@ from localharness.context import compile_context, render_context
 from localharness.core import git_output
 from localharness.database import connect, database_path
 from localharness.indexer import index_repository
-from localharness.search import query_terms, rank
+from localharness.search import query_terms, rank, traceback_references
 from localharness.verify import detect_commands
 
 
@@ -97,6 +97,47 @@ class RepositoryCase(unittest.TestCase):
         self.assertIn("tests/test_session.py", [item.path for item in files[:2]])
         self.assertTrue(files[0].reasons)
         self.assertTrue(any(symbol.name == "SessionExpired" for symbol in symbols))
+
+    def test_traceback_path_and_line_are_top_ranking_signals(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        traceback = (
+            f'Traceback (most recent call last):\n  File "{self.root}/src/auth/session.py", '
+            'line 9, in validate_session\nSessionExpired: session expired'
+        )
+        files, symbols = rank(self.root, "fix error", diagnostic_text=traceback, limit=5)
+        self.assertEqual(files[0].path, "src/auth/session.py")
+        self.assertTrue(any("traceback reference" in reason for reason in files[0].reasons))
+        validate = next(symbol for symbol in symbols if symbol.name == "validate_session")
+        self.assertTrue(any("contains traceback line" in reason for reason in validate.reasons))
+        windows = r"C:\work\repo\src\auth\session.py:9:4"
+        self.assertIn((r"C:\work\repo\src\auth\session.py", 9), traceback_references(windows))
+
+    def test_context_uses_latest_failing_traceback_for_ranking(self) -> None:
+        self.initialize()
+        index_repository(self.root, load_config(self.root))
+        output = (
+            f'Traceback (most recent call last):\n  File "{self.root}/src/auth/session.py", '
+            'line 9, in validate_session\nSessionExpired: session expired'
+        )
+        connection = connect(self.root)
+        with connection:
+            connection.execute(
+                """INSERT INTO test_results(command, exit_code, duration_ms, output, created_at)
+                   VALUES ('python -m unittest', 1, 5, ?, '2026-01-03')""",
+                (output,),
+            )
+        connection.close()
+        packet = compile_context(
+            self.root,
+            "fix the failure",
+            task_id="failing-traceback",
+            max_bytes=20_000,
+            output_format="json",
+            record_ledger=False,
+        )
+        self.assertEqual(packet["top_relevant_files"][0]["path"], "src/auth/session.py")
+        self.assertIsNotNone(packet["failing_tests"])
 
     def test_context_cap_and_ledger_delta(self) -> None:
         self.initialize()

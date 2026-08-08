@@ -83,7 +83,22 @@ def compile_context(
     record_ledger: bool = True,
 ) -> dict[str, object]:
     identifier = task_id or stable_hash(task.strip().lower())[:16]
-    file_matches, symbol_matches = rank(root, task, limit=max(max_files * 2, max_symbols))
+    connection = connect(root)
+    try:
+        latest_result = connection.execute(
+            """SELECT command, exit_code, output, created_at FROM test_results
+               ORDER BY id DESC LIMIT 1"""
+        ).fetchone()
+        failure = latest_result if latest_result and latest_result["exit_code"] != 0 else None
+    finally:
+        connection.close()
+    diagnostic_text = str(failure["output"]) if failure else ""
+    file_matches, symbol_matches = rank(
+        root,
+        task,
+        limit=max(max_files * 2, max_symbols),
+        diagnostic_text=diagnostic_text,
+    )
     selected_files = file_matches[:max_files]
     selected_symbols = symbol_matches[:max_symbols]
     connection = connect(root)
@@ -127,11 +142,6 @@ def compile_context(
                 if record_ledger:
                     ledger_candidates[(match.path, start, end)] = row["sha256"]
 
-            latest_result = connection.execute(
-                """SELECT command, exit_code, output, created_at FROM test_results
-                   ORDER BY id DESC LIMIT 1"""
-            ).fetchone()
-            failure = latest_result if latest_result and latest_result["exit_code"] != 0 else None
     finally:
         connection.close()
 

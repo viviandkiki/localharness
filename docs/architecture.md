@@ -12,7 +12,7 @@ filesystem metadata
   -> lazy symbol/import extraction
   -> import-to-file dependency resolution
   -> SQLite index and cache
-  -> lexical + Git + test ranking
+  -> lexical + dependency + traceback + Git ranking
   -> bounded code-range reads
   -> context ledger filtering
   -> text or JSON context packet
@@ -23,6 +23,11 @@ filesystem metadata
 Each stage reduces candidates before the next, more expensive stage. Directory
 walking is iterative, file hashing is chunked, database writes are transactional,
 and only selected files are opened by the context compiler.
+
+Traceback paths are resolved only against indexed files. Python
+`File "...", line N` and common `path:line:column` stack entries receive a
+bounded exact-reference score; the smallest indexed symbol containing that line
+is promoted with the file.
 
 ## Cost levels
 

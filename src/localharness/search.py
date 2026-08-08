@@ -41,9 +41,10 @@ class FileMatch:
     matched_lines: list[tuple[int, str]] = field(default_factory=list)
 
     def add(self, score: float, reason: str) -> None:
+        if reason in self.reasons:
+            return
         self.score += score
-        if reason not in self.reasons:
-            self.reasons.append(reason)
+        self.reasons.append(reason)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -74,6 +75,46 @@ def query_terms(query: str) -> list[str]:
             if len(part) > 1 and part.lower() not in STOP_WORDS
         )
     )
+
+
+PYTHON_TRACE = re.compile(r'File\s+["\'](?P<path>[^"\']+)["\'],\s+line\s+(?P<line>\d+)')
+GENERIC_TRACE = re.compile(
+    r"(?P<path>(?:file://)?(?:[A-Za-z]:)?[A-Za-z0-9_./\\ -]+\."
+    r"(?:py|pyi|js|jsx|mjs|cjs|ts|tsx|go|rs)):(?P<line>\d+)(?::\d+)?"
+)
+
+
+def traceback_references(text: str) -> list[tuple[str, int]]:
+    references: list[tuple[str, int]] = []
+    for pattern in (PYTHON_TRACE, GENERIC_TRACE):
+        for match in pattern.finditer(text):
+            value = (match.group("path").strip(), int(match.group("line")))
+            if value not in references:
+                references.append(value)
+    return references[:50]
+
+
+def _reference_paths(connection, root: Path, raw_path: str) -> list[str]:
+    normalized = raw_path.removeprefix("file://").replace("\\", "/")
+    root_text = root.resolve().as_posix().rstrip("/")
+    if normalized.lower().startswith((root_text + "/").lower()):
+        normalized = normalized[len(root_text) + 1 :]
+    normalized = normalized.removeprefix("./")
+    if connection.execute("SELECT 1 FROM files WHERE path=?", (normalized,)).fetchone():
+        return [normalized]
+    basename = normalized.rsplit("/", 1)[-1]
+    rows = [
+        row["path"]
+        for row in connection.execute(
+            """SELECT path FROM files WHERE path=? OR path LIKE ?
+               ORDER BY LENGTH(path), path LIMIT 10""",
+            (basename, f"%/{basename}"),
+        )
+    ]
+    suffix_matches = [path for path in rows if normalized.lower().endswith(path.lower())]
+    if suffix_matches:
+        return suffix_matches
+    return rows if len(rows) == 1 else []
 
 
 def _content_matches(
@@ -121,7 +162,9 @@ def _content_matches(
     return matches
 
 
-def rank(root: Path, query: str, limit: int = 20) -> tuple[list[FileMatch], list[SymbolMatch]]:
+def rank(
+    root: Path, query: str, limit: int = 20, diagnostic_text: str = ""
+) -> tuple[list[FileMatch], list[SymbolMatch]]:
     terms = query_terms(query)
     lowered_query = query.lower().strip()
     files: dict[str, FileMatch] = {}
@@ -174,6 +217,30 @@ def rank(root: Path, query: str, limit: int = 20) -> tuple[list[FileMatch], list
                 files.setdefault(row["file_path"], FileMatch(row["file_path"])).add(
                     1.0, f'import matches "{term}"'
                 )
+
+        for raw_path, line in traceback_references(f"{query}\n{diagnostic_text}"):
+            for path in _reference_paths(connection, root, raw_path):
+                reason = f"traceback reference: {path}:{line}"
+                files.setdefault(path, FileMatch(path)).add(30.0, reason)
+                symbol = connection.execute(
+                    """SELECT file_path, name, kind, start_line, end_line, signature
+                       FROM symbols WHERE file_path=? AND start_line<=? AND end_line>=?
+                       ORDER BY (end_line-start_line), start_line LIMIT 1""",
+                    (path, line, line),
+                ).fetchone()
+                if symbol:
+                    symbol_matches.append(
+                        SymbolMatch(
+                            symbol["file_path"],
+                            symbol["name"],
+                            symbol["kind"],
+                            symbol["start_line"],
+                            symbol["end_line"],
+                            symbol["signature"],
+                            30.0,
+                            (f"contains traceback line: {path}:{line}",),
+                        )
+                    )
     finally:
         connection.close()
 
@@ -238,7 +305,24 @@ def rank(root: Path, query: str, limit: int = 20) -> tuple[list[FileMatch], list
         if path in changed:
             match.add(1.5, "present in current diff")
     ranked_files = sorted(files.values(), key=lambda item: (-item.score, item.path))[:limit]
+    merged_symbols: dict[tuple[str, str, int, int], SymbolMatch] = {}
+    for item in symbol_matches:
+        key = (item.file_path, item.name, item.start_line, item.end_line)
+        previous = merged_symbols.get(key)
+        if previous:
+            merged_symbols[key] = SymbolMatch(
+                item.file_path,
+                item.name,
+                item.kind,
+                item.start_line,
+                item.end_line,
+                item.signature,
+                previous.score + item.score,
+                tuple(dict.fromkeys((*previous.reasons, *item.reasons))),
+            )
+        else:
+            merged_symbols[key] = item
     ranked_symbols = sorted(
-        symbol_matches, key=lambda item: (-item.score, item.file_path, item.start_line)
+        merged_symbols.values(), key=lambda item: (-item.score, item.file_path, item.start_line)
     )[:limit]
     return ranked_files, ranked_symbols
