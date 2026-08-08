@@ -18,7 +18,7 @@ from localharness.core import git_output
 from localharness.database import connect, database_path
 from localharness.indexer import index_repository
 from localharness.search import query_terms, rank, traceback_references
-from localharness.verify import detect_commands
+from localharness.verify import VerificationCommand, detect_commands, run_verification
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_repo"
@@ -260,6 +260,32 @@ class RepositoryCase(unittest.TestCase):
         commands = detect_commands(self.root)
         self.assertTrue(commands)
         self.assertIn(commands[0].name, {"pytest", "unittest"})
+
+    def test_changed_typescript_source_selects_targeted_test(self) -> None:
+        self.initialize()
+        with (
+            patch("localharness.verify._changed_paths", return_value=["src/web/client.ts"]),
+            patch(
+                "localharness.verify.shutil.which",
+                side_effect=lambda executable: f"/tools/{executable}" if executable == "npm" else None,
+            ),
+        ):
+            commands = detect_commands(self.root)
+        test_command = next(command for command in commands if command.name == "test")
+        self.assertEqual(test_command.argv[:4], ("npm", "run", "test", "--"))
+        self.assertIn("src/web/client.test.ts", test_command.argv)
+        self.assertIn("targeted", test_command.reason)
+
+    def test_missing_verification_executable_is_recorded(self) -> None:
+        self.initialize()
+        command = VerificationCommand("missing", ("missing-runner", "test"), "test")
+        with (
+            patch("localharness.verify.detect_commands", return_value=[command]),
+            patch("localharness.verify.subprocess.run", side_effect=FileNotFoundError("not found")),
+        ):
+            results = run_verification(self.root, timeout=1)
+        self.assertEqual(results[0].exit_code, 127)
+        self.assertIn("Unable to execute", results[0].output)
 
     def test_json_cli_output(self) -> None:
         self.initialize()

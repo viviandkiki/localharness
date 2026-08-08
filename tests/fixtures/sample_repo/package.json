@@ -1,0 +1,8 @@
+{
+  "name": "sample-app",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  }
+}

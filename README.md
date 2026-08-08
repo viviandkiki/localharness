@@ -89,8 +89,10 @@ Files larger than 1 MB and probable binary files are skipped by default.
 dependency. It supports pytest/unittest, ruff, mypy, package scripts through
 npm/pnpm/yarn, Cargo tests and clippy, and Go tests. At most four commands are
 selected. For Python, changed tests or matching `test_<module>.py` files are
-preferred before the test directory fallback. Execution stops after the first
-failure and stores a bounded log for the next context packet.
+preferred before the test directory fallback. For Jest, Vitest, Mocha, AVA, and
+Node test scripts, changed JS/TS sources are mapped to existing co-located,
+`__tests__`, or `tests/` candidates without scanning every test. Execution stops
+after the first failure and stores a bounded log for the next context packet.
 
 Inspect detection without executing anything:
 
@@ -126,7 +128,8 @@ caps, Git state, warm filesystem cache, and hardware. See
 - Dependency resolution covers conventional Python roots/`src` layouts and
   relative JS/TS imports; aliases, workspace packages, and dynamic imports are
   not resolved.
-- Targeted verification is conservative outside Python.
+- Targeted verification remains conservative for Go, Rust, and custom JS/TS
+  runners.
 - Context ranking is lexical and deterministic; no semantic embeddings are used.
 - Very small context byte caps may reduce the packet to task metadata only.
 - CI covers Python 3.11–3.14 on Linux, Windows, and macOS, but large-repository

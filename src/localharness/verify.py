@@ -13,6 +13,9 @@ from pathlib import Path
 from .core import git_output
 from .database import connect
 
+SCRIPT_EXTENSIONS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
+COMMON_TEST_RUNNERS = ("jest", "vitest", "mocha", "ava", "node --test", "tsx --test")
+
 
 @dataclass(frozen=True)
 class VerificationCommand:
@@ -74,6 +77,59 @@ def _package_scripts(root: Path) -> dict[str, str]:
     return scripts if isinstance(scripts, dict) else {}
 
 
+def _is_script_test(path: Path) -> bool:
+    lowered_parts = {part.lower() for part in path.parts}
+    stem = path.stem.lower()
+    return (
+        "tests" in lowered_parts
+        or "test" in lowered_parts
+        or "__tests__" in lowered_parts
+        or stem.endswith(".test")
+        or stem.endswith(".spec")
+    )
+
+
+def _targeted_script_tests(root: Path) -> list[str]:
+    targets: list[str] = []
+    for changed in _changed_paths(root):
+        source = Path(changed)
+        if source.suffix.lower() not in SCRIPT_EXTENSIONS or source.name.endswith(".d.ts"):
+            continue
+        if _is_script_test(source) and (root / source).is_file():
+            targets.append(source.as_posix())
+            continue
+        candidates: list[Path] = []
+        for extension in SCRIPT_EXTENSIONS:
+            candidates.extend(
+                [
+                    source.with_name(f"{source.stem}.test{extension}"),
+                    source.with_name(f"{source.stem}.spec{extension}"),
+                    source.parent / "__tests__" / f"{source.stem}{extension}",
+                    source.parent / "__tests__" / f"{source.stem}.test{extension}",
+                ]
+            )
+            if source.parts and source.parts[0] in {"src", "lib", "app"}:
+                relative = Path(*source.parts[1:])
+                candidates.extend(
+                    [
+                        Path("tests") / relative.parent / f"{source.stem}.test{extension}",
+                        Path("tests") / relative.parent / f"{source.stem}.spec{extension}",
+                    ]
+                )
+        targets.extend(
+            candidate.as_posix() for candidate in candidates if (root / candidate).is_file()
+        )
+    return list(dict.fromkeys(targets))
+
+
+def _package_manager(root: Path) -> str | None:
+    if (root / "pnpm-lock.yaml").exists() and shutil.which("pnpm"):
+        return "pnpm"
+    if (root / "yarn.lock").exists() and shutil.which("yarn"):
+        return "yarn"
+    return "npm" if shutil.which("npm") else None
+
+
 def _has_unittest_suite(root: Path) -> bool:
     test_root = root / "tests"
     if not test_root.is_dir():
@@ -119,16 +175,19 @@ def detect_commands(root: Path) -> list[VerificationCommand]:
 
     scripts = _package_scripts(root)
     if scripts:
-        if (root / "pnpm-lock.yaml").exists() and shutil.which("pnpm"):
-            manager = "pnpm"
-        elif (root / "yarn.lock").exists() and shutil.which("yarn"):
-            manager = "yarn"
-        else:
-            manager = "npm"
+        manager = _package_manager(root)
         for name in ("test", "lint", "typecheck"):
-            if name in scripts:
+            if name in scripts and manager:
+                argv = (manager, "run", name)
+                reason = f"package.json script `{name}` detected"
+                script = str(scripts[name]).lower()
+                if name == "test" and any(runner in script for runner in COMMON_TEST_RUNNERS):
+                    targets = _targeted_script_tests(root)
+                    if targets:
+                        argv = (*argv, "--", *targets)
+                        reason = "changed-source targeted JavaScript/TypeScript tests"
                 commands.append(
-                    VerificationCommand(name, (manager, "run", name), f"package.json script `{name}` detected")
+                    VerificationCommand(name, argv, reason)
                 )
 
     if (root / "Cargo.toml").exists() and shutil.which("cargo"):
@@ -162,6 +221,9 @@ def run_verification(root: Path, timeout: int) -> list[VerificationResult]:
             exit_code = 124
             stdout = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
             output = stdout + f"\nTimed out after {timeout}s"
+        except OSError as error:
+            exit_code = 127
+            output = f"Unable to execute {command.argv[0]}: {error}"
         duration_ms = round((time.monotonic() - started) * 1000)
         result = VerificationResult(
             command.name,
