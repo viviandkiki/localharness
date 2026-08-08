@@ -71,7 +71,8 @@ marked as sent.
 - `database.py`: schema and transaction setup.
 - `ignore.py`: nested Git ignore parsing and deterministic path matching.
 - `indexer.py`: streaming discovery and incremental persistence.
-- `symbols.py`: language detection and lazy extraction.
+- `symbols.py`: language detection plus AST-backed Python and lightweight
+  JavaScript/TypeScript/Go/Rust extraction.
 - `dependencies.py`: conventional Python and relative JS/TS file resolution.
 - `search.py`: deterministic signal scoring with reasons.
 - `context.py`: range selection, ledger, packet assembly, byte caps.

@@ -106,8 +106,94 @@ def javascript_symbols(text: str) -> tuple[list[Symbol], list[str]]:
     return found, sorted(imports)
 
 
+GO_FUNCTION = re.compile(
+    r"^\s*func\s+(?:\([^)]*\)\s*)?(?P<name>[A-Za-z_]\w*)\s*\("
+)
+GO_TYPE = re.compile(
+    r"^\s*type\s+(?P<name>[A-Za-z_]\w*)\b"
+    r"(?:\s*\[[^]]*\])?\s*(?P<kind>struct|interface)?"
+)
+GO_IMPORT = re.compile(
+    r"^\s*(?:[._A-Za-z][\w.]*\s+)?[\"`]([^\"`]+)[\"`]\s*$"
+)
+
+
+def go_symbols(text: str) -> tuple[list[Symbol], list[str]]:
+    found: list[Symbol] = []
+    imports: set[str] = set()
+    import_block = False
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        code = line.split("//", 1)[0].strip()
+        if import_block:
+            if code.startswith(")"):
+                import_block = False
+                continue
+            match = GO_IMPORT.match(code)
+            if match:
+                imports.add(match.group(1))
+            continue
+        if re.match(r"^import\s*\(", code):
+            import_block = True
+            continue
+        single_import = re.match(r"^import\s+(.+)$", code)
+        if single_import:
+            match = GO_IMPORT.match(single_import.group(1))
+            if match:
+                imports.add(match.group(1))
+            continue
+        function = GO_FUNCTION.match(code)
+        if function:
+            found.append(
+                Symbol(function.group("name"), "function", line_number, line_number, code[:240])
+            )
+            continue
+        declared_type = GO_TYPE.match(code)
+        if declared_type:
+            found.append(
+                Symbol(
+                    declared_type.group("name"),
+                    declared_type.group("kind") or "type",
+                    line_number,
+                    line_number,
+                    code[:240],
+                )
+            )
+    return found, sorted(imports)
+
+
+RUST_SYMBOL = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?"
+    r"(?:(?:async|const|unsafe)\s+)*"
+    r"(?P<kind>fn|struct|enum|trait|type|mod)\s+(?P<name>[A-Za-z_]\w*)\b"
+)
+RUST_USE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+(.+?)\s*;\s*$")
+RUST_EXTERN_CRATE = re.compile(
+    r"^\s*(?:pub\s+)?extern\s+crate\s+([A-Za-z_]\w*)\s*;\s*$"
+)
+
+
+def rust_symbols(text: str) -> tuple[list[Symbol], list[str]]:
+    found: list[Symbol] = []
+    imports: set[str] = set()
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        code = line.split("//", 1)[0].strip()
+        used = RUST_USE.match(code)
+        if used:
+            imports.add(used.group(1))
+        external = RUST_EXTERN_CRATE.match(code)
+        if external:
+            imports.add(external.group(1))
+        symbol = RUST_SYMBOL.match(code)
+        if symbol:
+            kind = "function" if symbol.group("kind") == "fn" else symbol.group("kind")
+            found.append(Symbol(symbol.group("name"), kind, line_number, line_number, code[:240]))
+            if symbol.group("kind") == "mod" and code.endswith(";"):
+                imports.add(symbol.group("name"))
+    return found, sorted(imports)
+
+
 def extract(path: Path, language: str) -> tuple[list[Symbol], list[str]]:
-    if language not in {"python", "javascript", "typescript"}:
+    if language not in {"python", "javascript", "typescript", "go", "rust"}:
         return [], []
     try:
         text = path.read_text(encoding="utf-8")
@@ -115,4 +201,8 @@ def extract(path: Path, language: str) -> tuple[list[Symbol], list[str]]:
         return [], []
     if language == "python":
         return python_symbols(text)
-    return javascript_symbols(text)
+    if language in {"javascript", "typescript"}:
+        return javascript_symbols(text)
+    if language == "go":
+        return go_symbols(text)
+    return rust_symbols(text)

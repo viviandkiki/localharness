@@ -24,13 +24,14 @@ can become one GitHub issue.
   shell parsing.
 - Per-signal score contributions and bounded ranking ablations that reuse one
   repository search result.
+- Lightweight Go and Rust symbol/import extraction without mandatory parser
+  dependencies.
 
 ## P2 — language and portability
 
 1. Add optional tree-sitter JS/TS extraction behind an extra dependency.
-2. Add lightweight Go and Rust symbol/import extraction.
-3. Add Windows-specific path, subprocess, and SQLite locking stress tests.
-4. Add schema migration tests before changing `PRAGMA user_version`.
+2. Add Windows-specific path, subprocess, and SQLite locking stress tests.
+3. Add schema migration tests before changing `PRAGMA user_version`.
 
 Optional local models and embeddings remain post-v0.1 extensions and must not
 become core dependencies.

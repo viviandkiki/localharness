@@ -68,8 +68,9 @@ outside the target repository.
    nested `.gitignore` rules, including negation, anchoring, and `**` patterns.
 2. Size and nanosecond mtime are compared with SQLite metadata.
 3. Only changed candidates are hashed; only new hashes are parsed again.
-4. Python symbols use the standard `ast` module. JavaScript and TypeScript use
-   a deliberately lightweight extractor with no mandatory parser dependency.
+4. Python symbols use the standard `ast` module. JavaScript, TypeScript, Go,
+   and Rust use deliberately lightweight extractors with no mandatory parser
+   dependency.
 5. Resolvable Python and JS/TS imports become file dependency edges.
 6. Search combines filename, path, symbol, import, dependency, content,
    traceback `file:line`, recent Git, and current-diff signals. Exact traceback
@@ -139,12 +140,14 @@ reused for context compilation instead of searching the repository twice.
 ## Current limitations
 
 - Python is the only language with AST-accurate symbol end ranges.
-- JavaScript/TypeScript extraction is regex-based and intentionally incomplete.
+- JavaScript/TypeScript and Go/Rust extraction is regex-based and intentionally
+  incomplete. Go and Rust symbols currently use declaration-line ranges.
 - Global Git excludes and `.git/info/exclude` are not imported. Escaped trailing
   whitespace in `.gitignore` patterns is not fully emulated.
 - Dependency resolution covers conventional Python roots/`src` layouts and
   relative JS/TS imports; aliases, workspace packages, and dynamic imports are
-  not resolved.
+  not resolved. Go and Rust imports are indexed for search but do not yet
+  become file dependency edges.
 - Targeted verification remains conservative for Go, Rust, and custom JS/TS
   runners.
 - Context ranking is lexical and deterministic; no semantic embeddings are used.

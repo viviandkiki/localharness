@@ -81,14 +81,43 @@ class RepositoryCase(unittest.TestCase):
         connection.close()
         self.assertIsNotNone(row)
 
-    def test_python_and_typescript_symbol_extraction(self) -> None:
+    def test_supported_language_symbol_and_import_extraction(self) -> None:
         self.initialize()
         metrics = index_repository(self.root, load_config(self.root))
-        self.assertGreaterEqual(metrics.symbols_indexed, 5)
+        self.assertGreaterEqual(metrics.symbols_indexed, 15)
         connection = connect(self.root)
         names = {row[0] for row in connection.execute("SELECT name FROM symbols")}
+        imports = {row[0] for row in connection.execute("SELECT imported FROM imports")}
         connection.close()
-        self.assertTrue({"SessionExpired", "validate_session", "fetchSession", "clearSession"} <= names)
+        self.assertTrue(
+            {
+                "SessionExpired",
+                "validate_session",
+                "fetchSession",
+                "clearSession",
+                "Queue",
+                "Runner",
+                "NewQueue",
+                "Drain",
+                "Worker",
+                "State",
+                "Runnable",
+                "run",
+                "process",
+            }
+            <= names
+        )
+        self.assertTrue(
+            {
+                "context",
+                "example.com/project/jobs",
+                "std::collections::HashMap",
+                "crate::errors::WorkerError",
+                "serde",
+                "retry",
+            }
+            <= imports
+        )
 
     def test_search_ranks_explainably(self) -> None:
         self.initialize()
