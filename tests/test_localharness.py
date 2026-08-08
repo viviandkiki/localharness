@@ -6,6 +6,8 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -19,7 +21,7 @@ from localharness.context import compile_context, render_context
 from localharness.core import git_output, run_readonly
 from localharness.database import SCHEMA_VERSION, SchemaVersionError, connect, database_path
 from localharness.indexer import index_repository
-from localharness.search import query_terms, rank, traceback_references
+from localharness.search import _content_matches, query_terms, rank, traceback_references
 from localharness.verify import VerificationCommand, detect_commands, run_verification
 
 
@@ -512,6 +514,52 @@ argv = "python -m unittest"
         timeout = subprocess.TimeoutExpired(["git", "status"], 1)
         with patch("localharness.core.subprocess.run", side_effect=timeout):
             self.assertEqual(git_output(self.root, ["status"]), "")
+
+    def test_streaming_content_search_terminates_after_timeout(self) -> None:
+        released = threading.Event()
+
+        class BlockingStream:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                released.wait(1)
+                raise StopIteration
+
+            def close(self) -> None:
+                pass
+
+        class HangingProcess:
+            def __init__(self) -> None:
+                self.stdout = BlockingStream()
+                self.returncode = None
+                self.terminated = False
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self) -> None:
+                self.terminated = True
+                self.returncode = -15
+                released.set()
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+            def kill(self) -> None:
+                self.returncode = -9
+                released.set()
+
+        process = HangingProcess()
+        started = time.monotonic()
+        with (
+            patch("localharness.search.shutil.which", return_value="/tools/rg"),
+            patch("localharness.search.subprocess.Popen", return_value=process),
+        ):
+            matches = _content_matches(self.root, ["never"], timeout_seconds=0.01)
+        self.assertEqual(matches, {})
+        self.assertTrue(process.terminated)
+        self.assertLess(time.monotonic() - started, 0.5)
 
     def test_readonly_subprocess_normalizes_portable_failures(self) -> None:
         timeout = subprocess.TimeoutExpired(

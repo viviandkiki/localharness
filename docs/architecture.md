@@ -82,6 +82,10 @@ marked as sent.
 - `benchmark.py`: reproducible local measurements.
 - `cli.py`: argument parsing and serialization only.
 
+Streaming ripgrep output is consumed incrementally and guarded by a watchdog;
+the search process is terminated after ten seconds instead of waiting
+indefinitely on a stalled filesystem or subprocess.
+
 Core source mutation is intentionally absent. Verification commands inherit the
 user's environment and are not a security sandbox; inspect untrusted projects
 with `lh verify --dry-run`.

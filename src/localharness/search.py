@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -120,7 +121,10 @@ def _reference_paths(connection, root: Path, raw_path: str) -> list[str]:
 
 
 def _content_matches(
-    root: Path, terms: list[str], max_matching_files: int = 2_000
+    root: Path,
+    terms: list[str],
+    max_matching_files: int = 2_000,
+    timeout_seconds: float = 10,
 ) -> dict[str, list[tuple[int, str]]]:
     if not terms or not shutil.which("rg"):
         return {}
@@ -139,6 +143,17 @@ def _content_matches(
         stderr=subprocess.DEVNULL,
     )
     assert process.stdout is not None
+
+    def terminate_if_running() -> None:
+        try:
+            if process.poll() is None:
+                process.terminate()
+        except OSError:
+            pass
+
+    watchdog = threading.Timer(timeout_seconds, terminate_if_running)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         for raw_line in process.stdout:
             try:
@@ -155,6 +170,7 @@ def _content_matches(
             text = data["lines"]["text"].strip()[:500]
             matches.setdefault(path, []).append((data["line_number"], text))
     finally:
+        watchdog.cancel()
         process.stdout.close()
         try:
             process.wait(timeout=2)
