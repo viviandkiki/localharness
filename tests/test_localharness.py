@@ -599,6 +599,11 @@ argv = "python -m unittest"
         with patch(
             "localharness.context.rank",
             side_effect=AssertionError("context must reuse benchmark ranking"),
+        ), patch(
+            "localharness.search._content_matches",
+            return_value={
+                "src/auth/session.py": [(11, 'raise SessionExpired("session expired")')]
+            },
         ):
             metrics = benchmark(self.root, load_config(self.root), "expired session")
         contributions = metrics["ranking_signal_contributions"]
